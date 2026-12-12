@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hourglass Protocol — in-browser simulation</title>
+<link rel="icon" href="data:,">
+<style>
+  :root{
+    color-scheme: light dark;
+    --bg:#f6f1e7; --panel:#fffaf0; --ink:#241d12; --muted:#6b5d45;
+    --line:#d8c9a8; --sand:#d99a2b; --sand2:#b97716; --accent:#7a4d12;
+    --good:#276749; --bad:#9b2c2c; --focus:#1a56db;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{--bg:#17130d;--panel:#221c13;--ink:#f3e9d2;--muted:#c2b192;--line:#4a3d27;
+      --sand:#e8ad45;--sand2:#c98a26;--accent:#f0c06a;--good:#7fd6a4;--bad:#ff9a9a;--focus:#8ab4ff}
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+  main{max-width:1080px;margin:0 auto;padding:24px 18px 48px}
+  h1{font-size:clamp(28px,5vw,44px);line-height:1.05;margin:8px 0 8px;letter-spacing:-.02em}
+  h2{font-size:18px;margin:0 0 10px}
+  .label{display:inline-block;border:1px solid var(--line);border-radius:999px;
+    padding:3px 12px;font-size:13px;font-weight:650;color:var(--accent);background:var(--panel)}
+  .lede{color:var(--muted);max-width:72ch;margin:10px 0 20px}
+  .grid{display:grid;grid-template-columns:minmax(300px,460px) 1fr;gap:18px;align-items:start}
+  @media (max-width:820px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+  canvas{display:block;width:100%;height:auto;aspect-ratio:4/5;max-height:560px}
+  .status{font-size:17px;font-weight:600;min-height:3em;margin:10px 0 4px}
+  .sub{color:var(--muted);font-size:14px;margin:0}
+  .counters{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0}
+  .counter{border:1px solid var(--line);border-radius:10px;padding:10px;text-align:center}
+  .counter b{display:block;font-size:28px;line-height:1.1;font-variant-numeric:tabular-nums}
+  .counter span{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+  .counter.miss b{color:var(--bad)} .counter.done b{color:var(--good)}
+  fieldset{border:1px solid var(--line);border-radius:10px;margin:0 0 14px;padding:10px 12px}
+  legend{font-weight:650;padding:0 6px}
+  .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  button{font:inherit;font-size:14px;padding:8px 14px;border-radius:999px;cursor:pointer;
+    border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+  button:hover{border-color:var(--accent)}
+  button[aria-pressed="true"]{background:var(--accent);color:var(--panel);border-color:var(--accent);font-weight:700}
+  button:focus-visible,a:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+  label{font-size:14px}
+  select{font:inherit;font-size:14px;padding:6px;border-radius:8px;background:var(--bg);color:var(--ink);border:1px solid var(--line)}
+  #queue{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px;min-height:34px}
+  #queue li{border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:13px;font-variant-numeric:tabular-nums}
+  #queue li.oversize{border-color:var(--bad);color:var(--bad);font-weight:700}
+  #queue li.aged{border-color:var(--accent);font-weight:700}
+  #log{margin:0;padding-left:20px;color:var(--muted);font-size:14px;max-height:180px;overflow:auto}
+  .keys{font-size:13px;color:var(--muted)}
+  kbd{border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:0 5px;font-family:inherit;background:var(--bg)}
+  #loading{padding:28px;text-align:center;color:var(--muted)}
+  .hidden{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <span class="label">In-browser simulation — miniature model, not a benchmark</span>
+  <h1>Hourglass Protocol</h1>
+  <p class="lede">Time budgets as sand. Tasks are grains, the neck is how much work can
+  flow per tick, and flipping the glass refills the sand budget at a cost. Oversize
+  grains squeeze through alone and clog the neck. Switch the policy and watch the
+  counters: small grains first, earliest deadline first, or a token bucket.</p>
+
+  <div id="loading" role="status">Loading simulation…</div>
+  <noscript><p>This demo needs JavaScript; the model rules are in CONTRACT.md in the repository.</p></noscript>
+
+  <div id="app" class="grid hidden">
+    <section class="card" aria-label="Hourglass visualisation">
+      <canvas id="glass" width="440" height="550" role="img"
+        aria-label="Animated hourglass. Sand level, falling grains, flips and clogs are also described in the status text."></canvas>
+      <p class="status" id="status" aria-live="polite">Starting…</p>
+      <p class="sub" id="detail"></p>
+    </section>
+
+    <section class="card" aria-label="Controls and counters">
+      <fieldset>
+        <legend>Policy</legend>
+        <div class="row" role="group" aria-label="Choose scheduling policy">
+          <button type="button" data-policy="hourglass" aria-pressed="true">Hourglass</button>
+          <button type="button" data-policy="edf" aria-pressed="false">EDF</button>
+          <button type="button" data-policy="token_bucket" aria-pressed="false">Token bucket</button>
+        </div>
+        <p class="sub" id="policy-note"></p>
+      </fieldset>
+
+      <div class="counters" aria-label="Live counters">
+        <div class="counter done"><b id="c-completed">0</b><span>Completed</span></div>
+        <div class="counter miss"><b id="c-misses">0</b><span>Deadline misses</span></div>
+        <div class="counter"><b id="c-flips">0</b><span>Flips</span></div>
+        <div class="counter"><b id="c-waiting">0</b><span>Waiting</span></div>
+        <div class="counter"><b id="c-sand">60</b><span id="c-sand-label">Sand left</span></div>
+        <div class="counter"><b id="c-tick">0</b><span>Tick</span></div>
+      </div>
+
+      <div class="row" style="margin-bottom:14px">
+        <button type="button" id="btn-pause" aria-pressed="false">Pause</button>
+        <button type="button" id="btn-step">Step one tick</button>
+        <button type="button" id="btn-reset">Reset</button>
+        <button type="button" id="btn-grain">Add grain</button>
+        <button type="button" id="btn-oversize">Add oversize grain</button>
+        <label>Speed
+          <select id="speed">
+            <option value="1100">Slow</option>
+            <option value="650" selected>Normal</option>
+            <option value="300">Fast</option>
+          </select>
+        </label>
+      </div>
+
+      <h2>Waiting grains</h2>
+      <ul id="queue" aria-label="Waiting grains, size and deadline"></ul>
+      <p class="sub">Size is work units (neck width 3). Grains larger than 3 are oversize.
+      A grain waiting over 40 ticks is promoted ahead of small grains under Hourglass.</p>
+
+      <h2 style="margin-top:16px">Recent events</h2>
+      <ol id="log" aria-label="Recent simulation events"></ol>
+
+      <p class="keys">Keyboard: <kbd>Space</kbd> pause/resume · <kbd>S</kbd> step ·
+      <kbd>R</kbd> reset · <kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd> policy ·
+      <kbd>G</kbd> add grain · <kbd>O</kbd> add oversize grain.</p>
+      <p class="sub" id="motion-note"></p>
+      <p class="sub">Honest limits: this page re-implements the contract rules in miniature
+      (neck 3, sand budget 60, flip 4 ticks, clog 2 ticks) on a small seeded workload with
+      continuing arrivals. Its counters illustrate behaviour; the repository benchmark is
+      the measured comparison.</p>
+    </section>
+  </div>
+</main>
+<script src="hourglass.js"></script>
+</body>
+</html>
