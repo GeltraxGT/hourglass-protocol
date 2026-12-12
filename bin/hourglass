@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Hourglass Protocol CLI (simulation only).
+
+Usage:
+    hourglass demo [--scenario X]
+    hourglass bench [--out PATH]
+    hourglass sim [--scenario X] [--policy Y]
+
+Exit codes: 0 ok, 2 usage-or-refusal (including absent simulation core),
+1 error. Stdlib only, Python 3.10+.
+"""
+
+import argparse
+import json
+import pathlib
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+SCENARIOS = ("steady", "bursty", "mixed_sizes", "overload", "deadline_tight")
+POLICIES = ("hourglass", "token_bucket", "edf", "fifo")
+
+
+def load_core():
+    try:
+        from hourglass import core
+    except ImportError:
+        return None
+    for name in ("Grain", "HourglassConfig", "generate_workload",
+                 "simulate", "POLICIES"):
+        if not hasattr(core, name):
+            return None
+    return core
+
+
+def refuse_absent_core():
+    print("error: hourglass.core is absent; refusing to simulate. "
+          "Nothing was run and no results were fabricated.",
+          file=sys.stderr)
+    return 2
+
+
+def fmt_row(policy, m):
+    return (f"{policy:<13} completed {m.get('completed')}/{m.get('total')}  "
+            f"miss_rate {m.get('miss_rate', 0):.3f}  "
+            f"mean_lat {m.get('mean_latency', 0):.2f}  "
+            f"p95_lat {m.get('p95_latency')}  "
+            f"max_lat {m.get('max_latency')}  "
+            f"jain {m.get('jain_fairness', 0):.3f}  "
+            f"peak_flow {m.get('peak_flow')}  "
+            f"flips {m.get('flips')}  "
+            f"clog_ticks {m.get('clog_ticks_total')}  "
+            f"makespan {m.get('makespan')}")
+
+
+def cmd_demo(args):
+    core = load_core()
+    if core is None:
+        return refuse_absent_core()
+    grains = core.generate_workload(args.scenario, seed=42)
+    print(f"Hourglass Protocol demo (simulation only) — scenario "
+          f"{args.scenario}, seed 42, {len(grains)} grains, all policies "
+          f"on the identical workload:")
+    for policy in core.POLICIES:
+        print("  " + fmt_row(policy, core.simulate(policy, list(grains))))
+    return 0
+
+
+def cmd_sim(args):
+    core = load_core()
+    if core is None:
+        return refuse_absent_core()
+    grains = core.generate_workload(args.scenario, seed=42)
+    metrics = core.simulate(args.policy, list(grains))
+    print(f"simulation only: scenario={args.scenario} policy={args.policy} "
+          f"seed=42")
+    print(json.dumps(metrics, indent=2, sort_keys=True, default=str))
+    return 0
+
+
+def cmd_bench(args):
+    # Delegate to bench/bench.py so the matrix/refusal logic lives in one
+    # place; propagate its exit code (0 ok / 2 refusal / 1 error).
+    bench = ROOT / "bench" / "bench.py"
+    if not bench.is_file():
+        print(f"error: {bench} not found", file=sys.stderr)
+        return 1
+    cmd = [sys.executable, str(bench)]
+    if args.out:
+        cmd += ["--out", args.out]
+    return subprocess.run(cmd).returncode
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(
+        prog="hourglass",
+        description="Hourglass Protocol CLI — time budgets as sand "
+                    "(simulation only; see SPEC.md).")
+    sub = parser.add_subparsers(dest="command", metavar="COMMAND")
+
+    p_demo = sub.add_parser(
+        "demo", help="run all policies on one scenario (seed 42)")
+    p_demo.add_argument("--scenario", choices=SCENARIOS, default="steady")
+    p_demo.set_defaults(func=cmd_demo)
+
+    p_bench = sub.add_parser(
+        "bench", help="full matrix: scenarios x policies x seeds 42..46 "
+                      "-> bench/results.json (refuses without core)")
+    p_bench.add_argument("--out", default=None,
+                         help="output path (default: bench/results.json)")
+    p_bench.set_defaults(func=cmd_bench)
+
+    p_sim = sub.add_parser(
+        "sim", help="run one policy on one scenario (seed 42), JSON out")
+    p_sim.add_argument("--scenario", choices=SCENARIOS, default="steady")
+    p_sim.add_argument("--policy", choices=POLICIES, default="hourglass")
+    p_sim.set_defaults(func=cmd_sim)
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)  # argparse exits 2 on usage errors
+    if not getattr(args, "func", None):
+        parser.print_usage(sys.stderr)
+        return 2
+    try:
+        return args.func(args)
+    except Exception as exc:  # noqa: BLE001 - CLI boundary, report as exit 1
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
