@@ -438,11 +438,16 @@ def simulate(
     per_tenant: dict[str, list[int]] = {}
     for grain, latency in zip(grains, latencies):
         per_tenant.setdefault(grain.tenant, []).append(latency)
+    # Sorted tenants + math.fsum: the result must be bit-identical whatever
+    # order the grains were passed in and on every Python version (plain
+    # sum() changed float rounding in 3.12, which broke exact comparisons
+    # between 3.10 and 3.12 runs).
     fairness_values = [
-        1.0 / (1.0 + sum(values) / len(values)) for values in per_tenant.values()
+        1.0 / (1.0 + sum(per_tenant[tenant]) / len(per_tenant[tenant]))
+        for tenant in sorted(per_tenant)
     ]
-    jain_fairness = (sum(fairness_values) ** 2) / (
-        len(fairness_values) * sum(value * value for value in fairness_values)
+    jain_fairness = (math.fsum(fairness_values) ** 2) / (
+        len(fairness_values) * math.fsum(value * value for value in fairness_values)
     )
 
     return {

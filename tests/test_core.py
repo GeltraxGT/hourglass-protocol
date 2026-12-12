@@ -548,6 +548,20 @@ class AllPoliciesAllScenariosTest(unittest.TestCase):
         # Input order does not change the result.
         self.assertEqual(first, simulate("hourglass", grains))
 
+    def test_metrics_bit_identical_under_input_reordering(self):
+        # Regression: Jain fairness float summation once depended on tenant
+        # first-appearance order, so reversed input differed by 1 ulp on
+        # Python 3.10 (naive sum) while passing on 3.12.  Exact equality,
+        # every scenario and policy.
+        for scenario in SCENARIOS:
+            grains = generate_workload(scenario, seed=42)
+            for policy in POLICIES:
+                with self.subTest(scenario=scenario, policy=policy):
+                    self.assertEqual(
+                        simulate(policy, grains),
+                        simulate(policy, list(reversed(grains))),
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()
